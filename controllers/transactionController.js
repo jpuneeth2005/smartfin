@@ -12,7 +12,7 @@ const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * POST /api/transactions
  */
 const createTransaction = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
 
   const txData = {
     user: userId,
@@ -25,7 +25,7 @@ const createTransaction = asyncHandler(async (req, res) => {
 
   const transaction = await Transaction.create(txData);
   recordAudit({
-    actor: req.session.userId,
+    actor: req.user._id,
     actorEmail: req.user ? req.user.email : null,
     action: 'transaction.created',
     targetType: 'transaction',
@@ -39,7 +39,7 @@ const createTransaction = asyncHandler(async (req, res) => {
  * GET /api/transactions
  */
 const getTransactions = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const filter = { user: userId };
 
   const { search, type, category, from, to } = req.query;
@@ -112,7 +112,7 @@ const getTransactions = asyncHandler(async (req, res) => {
  * GET /api/transactions/:id
  */
 const getTransactionById = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const transaction = await Transaction.findOne({
     _id: req.params.id,
     user: userId,
@@ -129,7 +129,7 @@ const getTransactionById = asyncHandler(async (req, res) => {
  * PUT /api/transactions/:id
  */
 const updateTransaction = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const transaction = await Transaction.findOne({
     _id: req.params.id,
     user: userId,
@@ -152,7 +152,7 @@ const updateTransaction = asyncHandler(async (req, res) => {
   // Save to trigger Mongoose schema validation
   await transaction.save();
   recordAudit({
-    actor: req.session.userId,
+    actor: req.user._id,
     actorEmail: req.user ? req.user.email : null,
     action: 'transaction.updated',
     targetType: 'transaction',
@@ -167,7 +167,7 @@ const updateTransaction = asyncHandler(async (req, res) => {
  * DELETE /api/transactions/:id
  */
 const deleteTransaction = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const transaction = await Transaction.findOneAndDelete({
     _id: req.params.id,
     user: userId,
@@ -177,7 +177,7 @@ const deleteTransaction = asyncHandler(async (req, res) => {
     return sendError(res, 'Transaction not found', 404);
   }
   recordAudit({
-    actor: req.session.userId,
+    actor: req.user._id,
     actorEmail: req.user ? req.user.email : null,
     action: 'transaction.deleted',
     targetType: 'transaction',

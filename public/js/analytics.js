@@ -6,16 +6,8 @@
   var currentFrom = '';
   var currentTo = '';
 
-  var trendChartInstance = null;
-  var categoryChartInstance = null;
-  var incomeVsExpenseChartInstance = null;
-  var savingsChartInstance = null;
-
-  var CATEGORY_COLORS = [
-    '#f97316', '#a855f7', '#3b82f6', '#06b6d4', '#eab308',
-    '#ec4899', '#ef4444', '#64748b', '#0FB5A6', '#84cc16',
-    '#6366f1', '#14b8a6', '#d946ef', '#f43f5e'
-  ];
+  var latestRequestId = 0;
+  var activeRequests = [];
 
   function getISTDateParts(d) {
     var date = d || new Date();
@@ -93,10 +85,12 @@
   }
 
   function showAllSkeletons() {
+    $('#analyticsError').addClass('d-none');
     var shimmer = '<div class="skeleton-shimmer" style="height: 28px; width: 120px;"></div>';
     $('#statPeriodExpense').html(shimmer);
     $('#statPeriodIncome').html(shimmer);
     $('#statPeriodSavings').html(shimmer);
+    $('#statAvgExpense').html(shimmer);
     $('#statTopCategory').html(shimmer);
 
     $('#trendSkeleton').show();
@@ -116,33 +110,75 @@
     $('#savingsEmptyState').addClass('d-none');
   }
 
+  function destroyChartInstances() {
+    SmartFin.destroyAllCharts();
+  }
+
+  function showAnalyticsError(xhr) {
+    $('#statPeriodExpense, #statPeriodIncome, #statPeriodSavings, #statAvgExpense, #statTopCategory').text('Unavailable');
+    $('#statSavingsRate, #statAvgExpenseSubtext, #statTopCategoryDetail').text('Analytics could not be loaded');
+    $('#trendSkeleton, #categorySkeleton, #incomeVsExpenseSkeleton, #savingsSkeleton').hide();
+    $('#trendChartContainer, #categoryChartContainer, #incomeVsExpenseChartContainer, #savingsChartContainer').hide();
+    $('#trendEmptyState, #categoryEmptyState, #incomeVsExpenseEmptyState, #savingsEmptyState').addClass('d-none');
+    $('#analyticsErrorMessage').text(
+      (xhr && xhr.responseJSON && xhr.responseJSON.message) ||
+      'Unable to load analytics right now. Please try again.'
+    );
+    $('#analyticsError').removeClass('d-none');
+  }
+
   function fetchAllAnalytics() {
+    latestRequestId += 1;
+    var requestId = latestRequestId;
+    activeRequests.forEach(function (request) {
+      if (request.readyState !== 4) request.abort();
+    });
+    activeRequests = [];
+    destroyChartInstances();
     showAllSkeletons();
 
-    var pTrend = SmartFin.api('GET', '/api/analytics/trend?from=' + currentFrom + '&to=' + currentTo + '&groupBy=' + currentGroupBy + '&type=expense');
-    var pCategories = SmartFin.api('GET', '/api/analytics/categories?from=' + currentFrom + '&to=' + currentTo + '&type=expense');
-    var pIncomeVsExpense = SmartFin.api('GET', '/api/analytics/income-vs-expense?from=' + currentFrom + '&to=' + currentTo + '&groupBy=' + currentGroupBy);
-    var pSavings = SmartFin.api('GET', '/api/analytics/savings?months=12');
+    var dateParams = 'from=' + encodeURIComponent(currentFrom) + '&to=' + encodeURIComponent(currentTo);
+    var pTrend = SmartFin.api('GET', '/api/analytics/trend?' + dateParams + '&groupBy=' + currentGroupBy + '&type=expense');
+    var pCategories = SmartFin.api('GET', '/api/analytics/categories?' + dateParams + '&type=expense');
+    var pIncomeVsExpense = SmartFin.api('GET', '/api/analytics/income-vs-expense?' + dateParams + '&groupBy=' + currentGroupBy);
+    var pSavings = SmartFin.api('GET', '/api/analytics/savings?' + dateParams);
+    var requests = [pTrend, pCategories, pIncomeVsExpense, pSavings];
+    activeRequests = requests;
 
-    $.when(pTrend, pCategories, pIncomeVsExpense, pSavings)
+    $.when.apply($, requests)
       .done(function (rTrend, rCategories, rIncomeVsExpense, rSavings) {
-        var trendData = rTrend[0].data;
-        var categoryData = rCategories[0].data;
-        var incomeVsExpenseData = rIncomeVsExpense[0].data;
-        var savingsData = rSavings[0].data;
+        if (requestId !== latestRequestId) return;
+        activeRequests = [];
+        var responses = [rTrend[0], rCategories[0], rIncomeVsExpense[0], rSavings[0]];
+        if (responses.some(function (response) {
+          return !response || response.success !== true || !response.data;
+        })) {
+          showAnalyticsError();
+          return;
+        }
 
-        renderSummaryCards(categoryData, incomeVsExpenseData);
+        var trendData = responses[0].data;
+        var categoryData = responses[1].data;
+        var incomeVsExpenseData = responses[2].data;
+        var savingsData = responses[3].data;
+
+        renderSummaryCards(trendData, categoryData, incomeVsExpenseData);
         renderTrendChart(trendData);
         renderCategoryChart(categoryData);
         renderIncomeVsExpenseChart(incomeVsExpenseData);
         renderSavingsChart(savingsData);
       })
       .fail(function (xhr) {
-        SmartFin.showToast('error', 'Failed to load some analytics data');
+        if (requestId !== latestRequestId || (xhr && xhr.statusText === 'abort')) return;
+        activeRequests.forEach(function (request) {
+          if (request.readyState !== 4) request.abort();
+        });
+        activeRequests = [];
+        showAnalyticsError(xhr);
       });
   }
 
-  function renderSummaryCards(categoryData, incomeVsExpenseData) {
+  function renderSummaryCards(trendData, categoryData, incomeVsExpenseData) {
     var totalIncome = 0;
     var totalExpense = 0;
 
@@ -167,6 +203,12 @@
     }
     $('#statSavingsRate').text('Savings Rate: ' + savingsRate + '%');
 
+    var avgExpense = (trendData && trendData.summary && trendData.summary.average) || 0;
+    var highestExpense = (trendData && trendData.summary && trendData.summary.highest) || 0;
+    var periodUnit = currentGroupBy === 'day' ? 'day' : currentGroupBy === 'week' ? 'week' : currentGroupBy === 'month' ? 'month' : 'year';
+    $('#statAvgExpense').text(SmartFin.formatCurrency(avgExpense));
+    $('#statAvgExpenseSubtext').text('Per ' + periodUnit + ' (Peak: ' + SmartFin.formatCurrency(highestExpense) + ')');
+
     if (categoryData && categoryData.categories && categoryData.categories.length > 0) {
       var top = categoryData.categories[0];
       $('#statTopCategory').text(top.category);
@@ -180,16 +222,12 @@
   function renderTrendChart(trendData) {
     $('#trendSkeleton').hide();
 
-    if (trendChartInstance) {
-      trendChartInstance.destroy();
-      trendChartInstance = null;
-    }
-
     var points = (trendData && trendData.points) || [];
     var summary = (trendData && trendData.summary) || { total: 0, average: 0, highest: 0 };
     var hasData = points.some(function (p) { return p.total > 0; });
 
     if (!hasData) {
+      SmartFin.destroyChart('trendChart');
       $('#trendChartContainer').hide();
       $('#trendEmptyState').removeClass('d-none');
       return;
@@ -202,11 +240,7 @@
     var values = points.map(function (p) { return p.total; });
     var avgLine = points.map(function () { return summary.average; });
 
-    var canvas = document.getElementById('trendChart');
-    if (!canvas) return;
-    var ctx = canvas.getContext('2d');
-
-    trendChartInstance = new Chart(ctx, {
+    SmartFin.renderChart('trendChart', {
       type: 'line',
       data: {
         labels: labels,
@@ -214,19 +248,19 @@
           {
             label: 'Expense',
             data: values,
-            borderColor: '#ef4444',
-            backgroundColor: 'rgba(239, 68, 68, 0.08)',
+            borderColor: SmartFin.CHART_COLORS.expense,
+            backgroundColor: 'rgba(220, 38, 38, 0.08)',
             borderWidth: 2,
             tension: 0.3,
             fill: true,
-            pointBackgroundColor: '#ef4444',
+            pointBackgroundColor: SmartFin.CHART_COLORS.expense,
             pointRadius: points.length > 31 ? 1 : 3,
             pointHoverRadius: 6,
           },
           {
             label: 'Average (' + SmartFin.formatCurrency(summary.average) + ')',
             data: avgLine,
-            borderColor: '#f59e0b',
+            borderColor: SmartFin.CHART_COLORS.amber,
             borderWidth: 1.5,
             borderDash: [6, 6],
             pointRadius: 0,
@@ -235,29 +269,7 @@
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
-        plugins: {
-          legend: {
-            position: 'top',
-            labels: {
-              boxWidth: 14,
-              font: { family: "'Inter', sans-serif", size: 12 },
-              color: '#475569',
-            },
-          },
-          tooltip: {
-            backgroundColor: '#0B1F3A',
-            padding: 10,
-            callbacks: {
-              label: function (context) {
-                var label = context.dataset.label || '';
-                return label + ': ' + SmartFin.formatCurrency(context.parsed.y);
-              },
-            },
-          },
-        },
         scales: {
           x: {
             grid: { display: false },
@@ -274,9 +286,7 @@
               font: { family: "'Inter', sans-serif", size: 11 },
               color: '#64748b',
               callback: function (val) {
-                if (val >= 100000) return '₹' + (val / 100000).toFixed(1) + 'L';
-                if (val >= 1000) return '₹' + (val / 1000).toFixed(0) + 'k';
-                return '₹' + val;
+                return SmartFin.formatCompactINR(val);
               },
             },
           },
@@ -288,15 +298,11 @@
   function renderCategoryChart(categoryData) {
     $('#categorySkeleton').hide();
 
-    if (categoryChartInstance) {
-      categoryChartInstance.destroy();
-      categoryChartInstance = null;
-    }
-
     var categories = (categoryData && categoryData.categories) || [];
     var total = (categoryData && categoryData.total) || 0;
 
     if (categories.length === 0 || total === 0) {
+      SmartFin.destroyChart('categoryChart');
       $('#categoryChartContainer').hide();
       $('#categoryEmptyState').removeClass('d-none');
       return;
@@ -307,13 +313,11 @@
 
     var labels = categories.map(function (c) { return c.category; });
     var data = categories.map(function (c) { return c.total; });
-    var colors = categories.map(function (_, i) { return CATEGORY_COLORS[i % CATEGORY_COLORS.length]; });
+    var colors = categories.map(function (_, i) {
+      return SmartFin.CHART_COLORS.categories[i % SmartFin.CHART_COLORS.categories.length];
+    });
 
-    var canvas = document.getElementById('categoryChart');
-    if (!canvas) return;
-    var ctx = canvas.getContext('2d');
-
-    categoryChartInstance = new Chart(ctx, {
+    SmartFin.renderChart('categoryChart', {
       type: 'doughnut',
       data: {
         labels: labels,
@@ -328,8 +332,11 @@
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        onHover: function (evt, elements) {
+          if (evt && evt.native && evt.native.target) {
+            evt.native.target.style.cursor = elements && elements.length ? 'pointer' : 'default';
+          }
+        },
         onClick: function (evt, elements) {
           if (elements && elements.length > 0) {
             var idx = elements[0].index;
@@ -348,8 +355,6 @@
             },
           },
           tooltip: {
-            backgroundColor: '#0B1F3A',
-            padding: 10,
             callbacks: {
               label: function (context) {
                 var label = context.label || '';
@@ -368,15 +373,11 @@
   function renderIncomeVsExpenseChart(data) {
     $('#incomeVsExpenseSkeleton').hide();
 
-    if (incomeVsExpenseChartInstance) {
-      incomeVsExpenseChartInstance.destroy();
-      incomeVsExpenseChartInstance = null;
-    }
-
     var items = data || [];
     var hasData = items.some(function (i) { return (i.income > 0 || i.expense > 0); });
 
     if (!hasData) {
+      SmartFin.destroyChart('incomeVsExpenseChart');
       $('#incomeVsExpenseChartContainer').hide();
       $('#incomeVsExpenseEmptyState').removeClass('d-none');
       return;
@@ -389,11 +390,7 @@
     var incomeData = items.map(function (i) { return i.income; });
     var expenseData = items.map(function (i) { return i.expense; });
 
-    var canvas = document.getElementById('incomeVsExpenseChart');
-    if (!canvas) return;
-    var ctx = canvas.getContext('2d');
-
-    incomeVsExpenseChartInstance = new Chart(ctx, {
+    SmartFin.renderChart('incomeVsExpenseChart', {
       type: 'bar',
       data: {
         labels: labels,
@@ -401,7 +398,7 @@
           {
             label: 'Income',
             data: incomeData,
-            backgroundColor: '#22c55e',
+            backgroundColor: SmartFin.CHART_COLORS.income,
             borderRadius: 4,
             barPercentage: 0.65,
             categoryPercentage: 0.65,
@@ -409,7 +406,7 @@
           {
             label: 'Expense',
             data: expenseData,
-            backgroundColor: '#ef4444',
+            backgroundColor: SmartFin.CHART_COLORS.expense,
             borderRadius: 4,
             barPercentage: 0.65,
             categoryPercentage: 0.65,
@@ -417,29 +414,7 @@
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
-        plugins: {
-          legend: {
-            position: 'top',
-            labels: {
-              boxWidth: 14,
-              font: { family: "'Inter', sans-serif", size: 12 },
-              color: '#475569',
-            },
-          },
-          tooltip: {
-            backgroundColor: '#0B1F3A',
-            padding: 10,
-            callbacks: {
-              label: function (context) {
-                var label = context.dataset.label || '';
-                return label + ': ' + SmartFin.formatCurrency(context.parsed.y);
-              },
-            },
-          },
-        },
         scales: {
           x: {
             grid: { display: false },
@@ -456,9 +431,7 @@
               font: { family: "'Inter', sans-serif", size: 11 },
               color: '#64748b',
               callback: function (val) {
-                if (val >= 100000) return '₹' + (val / 100000).toFixed(1) + 'L';
-                if (val >= 1000) return '₹' + (val / 1000).toFixed(0) + 'k';
-                return '₹' + val;
+                return SmartFin.formatCompactINR(val);
               },
             },
           },
@@ -470,15 +443,12 @@
   function renderSavingsChart(savingsData) {
     $('#savingsSkeleton').hide();
 
-    if (savingsChartInstance) {
-      savingsChartInstance.destroy();
-      savingsChartInstance = null;
-    }
-
     var items = savingsData || [];
+    $('#savingsPeriodBadge').html('<i class="bi bi-piggy-bank me-1"></i>' + items.length + (items.length === 1 ? ' Month' : ' Months'));
     var hasData = items.some(function (i) { return (i.income > 0 || i.expense > 0); });
 
     if (!hasData) {
+      SmartFin.destroyChart('savingsChart');
       $('#savingsChartContainer').hide();
       $('#savingsEmptyState').removeClass('d-none');
       return;
@@ -489,13 +459,11 @@
 
     var labels = items.map(function (i) { return i.label; });
     var savingsValues = items.map(function (i) { return i.savings; });
-    var barColors = items.map(function (i) { return i.savings >= 0 ? '#22c55e' : '#ef4444'; });
+    var barColors = items.map(function (i) {
+      return i.savings >= 0 ? SmartFin.CHART_COLORS.teal : SmartFin.CHART_COLORS.expense;
+    });
 
-    var canvas = document.getElementById('savingsChart');
-    if (!canvas) return;
-    var ctx = canvas.getContext('2d');
-
-    savingsChartInstance = new Chart(ctx, {
+    SmartFin.renderChart('savingsChart', {
       type: 'bar',
       data: {
         labels: labels,
@@ -510,13 +478,9 @@
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: '#0B1F3A',
-            padding: 10,
             callbacks: {
               label: function (context) {
                 var item = items[context.dataIndex];
@@ -544,9 +508,7 @@
               font: { family: "'Inter', sans-serif", size: 11 },
               color: '#64748b',
               callback: function (val) {
-                if (Math.abs(val) >= 100000) return '₹' + (val / 100000).toFixed(1) + 'L';
-                if (Math.abs(val) >= 1000) return '₹' + (val / 1000).toFixed(0) + 'k';
-                return '₹' + val;
+                return SmartFin.formatCompactINR(val);
               },
             },
           },
@@ -581,6 +543,7 @@
 
     currentFrom = fromVal;
     currentTo = toVal;
+    currentPreset = 'custom';
     fetchAllAnalytics();
   }
 
@@ -592,26 +555,29 @@
     currentGroupBy = initDates.defaultGroup;
 
     // Presets
-    $('#presetButtonGroup').on('click', 'button', function () {
+    $('#presetButtonGroup').off('click.analytics', 'button').on('click.analytics', 'button', function () {
       var preset = $(this).data('preset');
       setPreset(preset);
     });
 
     // Group By
-    $('#groupByButtonGroup').on('click', 'button', function () {
+    $('#groupByButtonGroup').off('click.analytics', 'button').on('click.analytics', 'button', function () {
       var grp = $(this).data('group');
       setGroupBy(grp, true);
     });
 
     // Apply custom dates
-    $('#btnApplyCustom').on('click', handleCustomApply);
+    $('#btnApplyCustom').off('click.analytics').on('click.analytics', handleCustomApply);
+    $('#btnRetryAnalytics').off('click.analytics').on('click.analytics', fetchAllAnalytics);
 
     // Initial fetch
     fetchAllAnalytics();
 
-    // Re-fetch on transaction saved
-    $(document).on('transaction:saved', function () {
-      fetchAllAnalytics();
-    });
+    // Re-fetch on transaction or budget saved
+    $(document)
+      .off('transaction:saved.analytics budget:saved.analytics')
+      .on('transaction:saved.analytics budget:saved.analytics', function () {
+        fetchAllAnalytics();
+      });
   });
 })();

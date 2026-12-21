@@ -4,9 +4,9 @@ const router = express.Router();
 const { ensureAuth, ensureGuest } = require('../middleware/auth');
 const { authorize } = require('../middleware/authorize');
 
-// GET / — redirect based on session
+// GET / — redirect based on auth state
 router.get('/', (req, res) => {
-  if (req.session.userId) {
+  if (res.locals.currentUser) {
     return res.redirect('/dashboard');
   }
   return res.redirect('/login');

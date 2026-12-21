@@ -133,7 +133,7 @@
           if (deleteModalInstance) deleteModalInstance.hide();
           deleteTargetId = null;
           SmartFin.showToast('success', 'Transaction deleted successfully!');
-          fetchTransactions();
+          $(document).trigger('transaction:saved');
         })
         .fail(function (xhr) {
           $btn.prop('disabled', false).text('Delete');

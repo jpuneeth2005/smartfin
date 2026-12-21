@@ -2,15 +2,20 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const bcrypt = require('bcrypt');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
-const { register, login } = require('../controllers/authController');
+const { register, login, logout, getMe } = require('../controllers/authController');
+
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-123456';
 
 function createResponse() {
   return {
     statusCode: 200,
     body: null,
+    cookies: {},
+    clearedCookies: {},
     status(code) {
       this.statusCode = code;
       return this;
@@ -19,17 +24,13 @@ function createResponse() {
       this.body = body;
       return this;
     },
-  };
-}
-
-function createSession() {
-  return {
-    csrfToken: 'pre-auth-token',
-    regenerate(callback) {
-      callback();
+    cookie(name, value, options) {
+      this.cookies[name] = { value, options };
+      return this;
     },
-    save(callback) {
-      callback();
+    clearCookie(name, options) {
+      this.clearedCookies[name] = options || {};
+      return this;
     },
   };
 }
@@ -42,7 +43,7 @@ function restoreAfter(testContext, originals) {
   });
 }
 
-test('registration regenerates the session and returns its fresh CSRF token', async (t) => {
+test('registration sets an httpOnly JWT cookie and returns user + token', async (t) => {
   const originals = [
     [User, 'findOne', User.findOne],
     [User, 'create', User.create],
@@ -62,7 +63,6 @@ test('registration regenerates the session and returns its fresh CSRF token', as
 
   const req = {
     body: { name: user.name, email: user.email, password: 'password123' },
-    session: createSession(),
   };
   const res = createResponse();
 
@@ -72,12 +72,16 @@ test('registration regenerates the session and returns its fresh CSRF token', as
 
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.data.user._id, user._id);
-  assert.equal(req.session.userId, user._id);
-  assert.notEqual(req.session.csrfToken, 'pre-auth-token');
-  assert.equal(res.body.data.csrfToken, req.session.csrfToken);
+  assert.ok(res.body.data.token);
+  assert.equal(res.cookies.token.value, res.body.data.token);
+  assert.equal(res.cookies.token.options.httpOnly, true);
+
+  const decoded = jwt.verify(res.body.data.token, process.env.JWT_SECRET);
+  assert.equal(decoded.id, user._id);
+  assert.equal(decoded.role, user.role);
 });
 
-test('login regenerates the session and returns its fresh CSRF token', async (t) => {
+test('login sets an httpOnly JWT cookie and returns user + token', async (t) => {
   const originals = [
     [User, 'findOne', User.findOne],
     [User, 'updateOne', User.updateOne],
@@ -101,7 +105,6 @@ test('login regenerates the session and returns its fresh CSRF token', async (t)
 
   const req = {
     body: { email: user.email, password: 'password123' },
-    session: createSession(),
   };
   const res = createResponse();
 
@@ -111,7 +114,40 @@ test('login regenerates the session and returns its fresh CSRF token', async (t)
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.data.user._id, user._id);
-  assert.equal(req.session.userId, user._id);
-  assert.notEqual(req.session.csrfToken, 'pre-auth-token');
-  assert.equal(res.body.data.csrfToken, req.session.csrfToken);
+  assert.ok(res.body.data.token);
+  assert.equal(res.cookies.token.value, res.body.data.token);
+  assert.equal(res.cookies.token.options.httpOnly, true);
+
+  const decoded = jwt.verify(res.body.data.token, process.env.JWT_SECRET);
+  assert.equal(decoded.id, user._id);
+});
+
+test('logout clears the token cookie and returns success', async (t) => {
+  const originals = [[AuditLog, 'create', AuditLog.create]];
+  restoreAfter(t, originals);
+  AuditLog.create = async () => ({});
+
+  const req = { cookies: {} };
+  const res = createResponse();
+
+  await logout(req, res, (error) => {
+    throw error;
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.success, true);
+  assert.ok('token' in res.clearedCookies);
+});
+
+test('getMe returns req.user', async () => {
+  const user = { _id: 'u1', name: 'Test', email: 'test@example.com', role: 'user' };
+  const req = { user };
+  const res = createResponse();
+
+  await getMe(req, res, (error) => {
+    throw error;
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.data.user, user);
 });

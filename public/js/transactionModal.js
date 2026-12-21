@@ -294,7 +294,7 @@
   $(function () {
     initModal();
 
-    $(document).on('click', '[data-open-transaction]', function () {
+    $(document).off('click.txModal', '[data-open-transaction]').on('click.txModal', '[data-open-transaction]', function () {
       window.SmartFin.transactionModal.open({ type: $(this).data('open-transaction') });
     });
   });

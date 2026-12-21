@@ -157,8 +157,17 @@
             <div class="skeleton-shimmer" style="height: 60%; width: 30px;"></div>
             <div class="skeleton-shimmer" style="height: 75%; width: 30px;"></div>
           </div>
-          <div id="chartContainer" style="display: none; height: 300px;">
+          <div id="chartContainer" class="chart-wrapper" style="display: none;">
             <canvas id="monthlyChart"></canvas>
+          </div>
+          <div id="chartEmptyState" class="chart-empty-state text-center d-none">
+            <i class="bi bi-bar-chart fs-1 text-muted"></i>
+            <p class="text-muted small mt-2 mb-0">No data for this period.</p>
+          </div>
+          <div id="chartErrorState" class="chart-empty-state text-center d-none">
+            <i class="bi bi-exclamation-triangle fs-1 text-danger"></i>
+            <p class="text-muted small mt-2 mb-3">Unable to load chart data.</p>
+            <button type="button" class="btn btn-sm btn-outline-danger" id="btnRetryDashboard">Try again</button>
           </div>
         </div>
       </div>

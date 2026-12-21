@@ -9,7 +9,7 @@ const asyncHandler = require('../utils/asyncHandler');
  * Returns { points: [{ key, label, total, count }], summary: { total, average, highest } }
  */
 const getTrend = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const { from, to, groupBy = 'day', type = 'expense' } = req.query;
 
   const data = await statsService.getTrend(userId, { from, to, groupBy, type });
@@ -21,10 +21,10 @@ const getTrend = asyncHandler(async (req, res) => {
  * Returns { categories: [{ category, total, count, percent }], total }
  */
 const getCategories = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
-  const { from, to, type = 'expense' } = req.query;
+  const userId = req.user._id;
+  const { from, to } = req.query;
 
-  const data = await statsService.getCategoryBreakdown(userId, { from, to, type });
+  const data = await statsService.getCategoryBreakdown(userId, { from, to, type: 'expense' });
   return sendSuccess(res, data);
 });
 
@@ -33,7 +33,7 @@ const getCategories = asyncHandler(async (req, res) => {
  * Returns [{ key, label, income, expense, net }]
  */
 const getIncomeVsExpense = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const { from, to, groupBy = 'month' } = req.query;
 
   const data = await statsService.getIncomeVsExpense(userId, { from, to, groupBy });
@@ -45,10 +45,11 @@ const getIncomeVsExpense = asyncHandler(async (req, res) => {
  * Returns [{ month, label, income, expense, savings, savingsRate }]
  */
 const getSavings = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const months = req.query.months ? parseInt(req.query.months, 10) : 12;
+  const { from, to } = req.query;
 
-  const data = await statsService.getMonthlySavings(userId, months);
+  const data = await statsService.getMonthlySavings(userId, months, { from, to });
   return sendSuccess(res, data);
 });
 

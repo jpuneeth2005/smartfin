@@ -9,7 +9,7 @@ const { todayRange, monthRange } = require('../utils/dateRange');
  * GET /api/dashboard
  */
 const getDashboardData = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
 
   // Lifetime totals
   const lifetime = await statsService.getLifetimeTotals(userId);

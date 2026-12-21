@@ -101,7 +101,7 @@ const updateUserStatus = asyncHandler(async (req, res) => {
   }
 
   // Admin cannot deactivate themselves
-  const currentUserId = req.session && req.session.userId ? req.session.userId.toString() : '';
+  const currentUserId = req.user && req.user._id ? req.user._id.toString() : '';
   if (id === currentUserId && isActive === false) {
     return sendError(res, 'An admin cannot deactivate themselves', 400);
   }
@@ -114,7 +114,7 @@ const updateUserStatus = asyncHandler(async (req, res) => {
   user.isActive = isActive;
   await user.save();
   recordAudit({
-    actor: req.session.userId,
+    actor: req.user._id,
     action: isActive ? 'user.reactivated' : 'user.deactivated',
     targetType: 'user',
     targetId: user._id,

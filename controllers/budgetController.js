@@ -11,7 +11,7 @@ const { currentMonthKey } = require('../utils/dateRange');
  * Create a new budget
  */
 const createBudget = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const { month, category, limit, alertThreshold } = req.body;
 
   // Check for duplicate
@@ -41,7 +41,7 @@ const createBudget = asyncHandler(async (req, res) => {
  * Get budgets with progress, alerts, and summary
  */
 const getBudgets = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const month = req.query.month || currentMonthKey();
 
   const data = await budgetService.getBudgetsWithProgress(userId, month);
@@ -53,7 +53,7 @@ const getBudgets = asyncHandler(async (req, res) => {
  * Update budget limit and/or alertThreshold
  */
 const updateBudget = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const { id } = req.params;
   const { limit, alertThreshold } = req.body;
 
@@ -70,7 +70,7 @@ const updateBudget = asyncHandler(async (req, res) => {
  * Delete a budget
  */
 const deleteBudget = asyncHandler(async (req, res) => {
-  const userId = req.session.userId;
+  const userId = req.user._id;
   const { id } = req.params;
 
   const budget = await budgetService.deleteBudget(userId, id);

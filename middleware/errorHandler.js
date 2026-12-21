@@ -8,14 +8,10 @@ const notFound = (req, res, next) => {
 
 const errorHandler = (err, req, res, next) => {
   let statusCode;
-  if (
-    err.code === 'EBADCSRFTOKEN' ||
-    err.message === 'Invalid CSRF token' ||
-    err.message === 'invalid csrf token'
-  ) {
-    statusCode = 403;
-  } else if (err.status || err.statusCode) {
+  if (err.status || err.statusCode) {
     statusCode = err.status || err.statusCode;
+  } else if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
+    statusCode = 401;
   } else if (err.name === 'ValidationError' || err.name === 'CastError') {
     statusCode = 400;
   } else if (err.code === 11000) {
@@ -25,12 +21,8 @@ const errorHandler = (err, req, res, next) => {
   }
 
   let message;
-  if (
-    err.code === 'EBADCSRFTOKEN' ||
-    err.message === 'Invalid CSRF token' ||
-    err.message === 'invalid csrf token'
-  ) {
-    message = 'Invalid CSRF token';
+  if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
+    message = 'Unauthorized';
   } else if (err.code === 11000) {
     message = 'Duplicate value - resource already exists';
   } else if (err.name === 'CastError') {

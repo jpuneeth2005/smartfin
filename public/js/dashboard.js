@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var monthlyChartInstance = null;
+  var latestRequestId = 0;
 
   function showSkeletons() {
     var shimmerHtml = '<div class="skeleton-shimmer" style="height: 32px; width: 140px;"></div>';
@@ -17,6 +17,8 @@
 
     $('#chartSkeleton').show();
     $('#chartContainer').hide();
+    $('#chartEmptyState').addClass('d-none');
+    $('#chartErrorState').addClass('d-none');
 
     $('#recentSkeleton').show();
     $('#recentList').addClass('d-none').empty();
@@ -24,19 +26,26 @@
   }
 
   function fetchDashboard() {
+    latestRequestId += 1;
+    var requestId = latestRequestId;
     showSkeletons();
     fetchBudgetAlerts();
 
     SmartFin.api('GET', '/api/dashboard')
       .done(function (res) {
-        var data = res.data;
+        if (requestId !== latestRequestId) return;
+        var data = res && res.data;
         if (!data) return;
 
         renderStats(data);
-        renderChart(data.monthlyChart);
+        renderMonthlyChart(data.monthlyChart);
         renderRecent(data.recentTransactions);
       })
-      .fail(function (xhr) {
+      .fail(function () {
+        if (requestId !== latestRequestId) return;
+        $('#chartSkeleton').hide();
+        $('#chartContainer').hide();
+        $('#chartErrorState').removeClass('d-none');
         SmartFin.showToast('error', 'Failed to load dashboard metrics');
       });
   }
@@ -89,24 +98,26 @@
     $('#statMonthExpense').text(SmartFin.formatCurrency(data.monthExpense || 0));
   }
 
-  function renderChart(monthlyData) {
+  function renderMonthlyChart(monthlyData) {
     $('#chartSkeleton').hide();
-    $('#chartContainer').show();
-
-    var canvas = document.getElementById('monthlyChart');
-    if (!canvas) return;
-
-    if (monthlyChartInstance) {
-      monthlyChartInstance.destroy();
-      monthlyChartInstance = null;
-    }
+    $('#chartErrorState').addClass('d-none');
 
     var labels = (monthlyData && monthlyData.labels) || [];
     var incomeData = (monthlyData && monthlyData.income) || [];
     var expenseData = (monthlyData && monthlyData.expense) || [];
 
-    var ctx = canvas.getContext('2d');
-    monthlyChartInstance = new Chart(ctx, {
+    var hasData = incomeData.some(function (v) { return v > 0; }) || expenseData.some(function (v) { return v > 0; });
+    if (!hasData) {
+      SmartFin.destroyChart('monthlyChart');
+      $('#chartContainer').hide();
+      $('#chartEmptyState').removeClass('d-none');
+      return;
+    }
+
+    $('#chartEmptyState').addClass('d-none');
+    $('#chartContainer').show();
+
+    SmartFin.renderChart('monthlyChart', {
       type: 'bar',
       data: {
         labels: labels,
@@ -114,7 +125,7 @@
           {
             label: 'Income',
             data: incomeData,
-            backgroundColor: '#22c55e',
+            backgroundColor: SmartFin.CHART_COLORS.income,
             borderRadius: 4,
             barPercentage: 0.6,
             categoryPercentage: 0.65,
@@ -122,7 +133,7 @@
           {
             label: 'Expense',
             data: expenseData,
-            backgroundColor: '#ef4444',
+            backgroundColor: SmartFin.CHART_COLORS.expense,
             borderRadius: 4,
             barPercentage: 0.6,
             categoryPercentage: 0.65,
@@ -130,34 +141,9 @@
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         interaction: {
           mode: 'index',
           intersect: false,
-        },
-        plugins: {
-          legend: {
-            position: 'top',
-            labels: {
-              boxWidth: 14,
-              font: { family: "'Inter', sans-serif", size: 12, weight: 500 },
-              color: '#475569',
-            },
-          },
-          tooltip: {
-            backgroundColor: '#0B1F3A',
-            padding: 10,
-            titleFont: { family: "'Inter', sans-serif", size: 13 },
-            bodyFont: { family: "'Inter', sans-serif", size: 12 },
-            callbacks: {
-              label: function (context) {
-                var label = context.dataset.label || '';
-                var val = context.parsed.y;
-                return label + ': ' + SmartFin.formatCurrency(val);
-              },
-            },
-          },
         },
         scales: {
           x: {
@@ -174,9 +160,7 @@
               font: { family: "'Inter', sans-serif", size: 11 },
               color: '#64748b',
               callback: function (val) {
-                if (val >= 100000) return '₹' + (val / 100000).toFixed(1) + 'L';
-                if (val >= 1000) return '₹' + (val / 1000).toFixed(0) + 'k';
-                return '₹' + val;
+                return SmartFin.formatCompactINR(val);
               },
             },
           },
@@ -238,9 +222,15 @@
   $(function () {
     fetchDashboard();
 
-    // Re-fetch when transactions are modified
-    $(document).on('transaction:saved', function () {
+    $('#btnRetryDashboard').off('click.dashboard').on('click.dashboard', function () {
       fetchDashboard();
     });
+
+    // Re-fetch when transactions or budgets are modified
+    $(document)
+      .off('transaction:saved.dashboard budget:saved.dashboard')
+      .on('transaction:saved.dashboard budget:saved.dashboard', function () {
+        fetchDashboard();
+      });
   });
 })();

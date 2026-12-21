@@ -2,12 +2,23 @@
 
 const mongoose = require('mongoose');
 const Transaction = require('../models/Transaction');
+const { EXPENSE_CATEGORIES } = require('../config/constants');
 const {
   getISTParts,
   monthRange,
   parseDateInput,
   endOfDayIST,
 } = require('../utils/dateRange');
+
+function round2(val) {
+  return Number((Number(val) || 0).toFixed(2));
+}
+
+const VALID_TRANSACTION_AMOUNT_FILTER = {
+  $type: 'number',
+  $gte: 0.01,
+  $lte: 10000000,
+};
 
 /**
  * Get lifetime total income, total expense, and balance (income - expense).
@@ -17,7 +28,13 @@ async function getLifetimeTotals(userId) {
   const userObjectId = new mongoose.Types.ObjectId(userId);
 
   const stats = await Transaction.aggregate([
-    { $match: { user: userObjectId } },
+    {
+      $match: {
+        user: userObjectId,
+        type: { $in: ['income', 'expense'] },
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
+      },
+    },
     {
       $group: {
         _id: '$type',
@@ -34,8 +51,8 @@ async function getLifetimeTotals(userId) {
     if (item._id === 'expense') expense = item.total;
   });
 
-  const balance = income - expense;
-  return { income, expense, balance };
+  const balance = round2(income - expense);
+  return { income: round2(income), expense: round2(expense), balance };
 }
 
 /**
@@ -48,6 +65,8 @@ async function getTotalsForRange(userId, startDate, endDate) {
     {
       $match: {
         user: userObjectId,
+        type: { $in: ['income', 'expense'] },
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
         date: { $gte: startDate, $lte: endDate },
       },
     },
@@ -68,9 +87,9 @@ async function getTotalsForRange(userId, startDate, endDate) {
   });
 
   return {
-    income,
-    expense,
-    savings: income - expense,
+    income: round2(income),
+    expense: round2(expense),
+    savings: round2(income - expense),
   };
 }
 
@@ -85,6 +104,7 @@ async function getExpenseForRange(userId, startDate, endDate) {
       $match: {
         user: userObjectId,
         type: 'expense',
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
         date: { $gte: startDate, $lte: endDate },
       },
     },
@@ -96,7 +116,7 @@ async function getExpenseForRange(userId, startDate, endDate) {
     },
   ]);
 
-  return stats.length > 0 ? stats[0].total : 0;
+  return stats.length > 0 ? round2(stats[0].total) : 0;
 }
 
 /**
@@ -142,6 +162,8 @@ async function getMonthlyIncomeVsExpense(userId, monthsCount = 6) {
     {
       $match: {
         user: userObjectId,
+        type: { $in: ['income', 'expense'] },
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
         date: { $gte: rangeStart, $lte: rangeEnd },
       },
     },
@@ -152,7 +174,7 @@ async function getMonthlyIncomeVsExpense(userId, monthsCount = 6) {
             $dateToString: {
               format: '%Y-%m',
               date: '$date',
-              timezone: '+05:30',
+              timezone: 'Asia/Kolkata',
             },
           },
           type: '$type',
@@ -175,8 +197,8 @@ async function getMonthlyIncomeVsExpense(userId, monthsCount = 6) {
     }
   });
 
-  const income = keys.map((k) => incomeMap[k] || 0);
-  const expense = keys.map((k) => expenseMap[k] || 0);
+  const income = keys.map((k) => round2(incomeMap[k] || 0));
+  const expense = keys.map((k) => round2(expenseMap[k] || 0));
 
   return {
     labels,
@@ -294,6 +316,7 @@ async function getTrend(userId, { from, to, groupBy = 'day', type = 'expense' })
       $match: {
         user: userObjectId,
         type: type,
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
         date: { $gte: startDate, $lte: endDate },
       },
     },
@@ -359,13 +382,19 @@ async function getCategoryBreakdown(userId, { from, to, type = 'expense' }) {
   const startDate = parseDateInput(from);
   const endDate = endOfDayIST(parseDateInput(to));
 
+  const matchFilter = {
+    user: userObjectId,
+    type: type,
+    amount: VALID_TRANSACTION_AMOUNT_FILTER,
+    date: { $gte: startDate, $lte: endDate },
+  };
+  if (type === 'expense') {
+    matchFilter.category = { $in: EXPENSE_CATEGORIES };
+  }
+
   const agg = await Transaction.aggregate([
     {
-      $match: {
-        user: userObjectId,
-        type: type,
-        date: { $gte: startDate, $lte: endDate },
-      },
+      $match: matchFilter,
     },
     {
       $group: {
@@ -416,6 +445,8 @@ async function getIncomeVsExpense(userId, { from, to, groupBy = 'month' }) {
     {
       $match: {
         user: userObjectId,
+        type: { $in: ['income', 'expense'] },
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
         date: { $gte: startDate, $lte: endDate },
       },
     },
@@ -468,34 +499,50 @@ async function getIncomeVsExpense(userId, { from, to, groupBy = 'month' }) {
 /**
  * Get monthly savings and savings rate (default last 12 months)
  */
-async function getMonthlySavings(userId, monthsCount = 12) {
+async function getMonthlySavings(userId, monthsCount = 12, range = {}) {
   const userObjectId = new mongoose.Types.ObjectId(userId);
-  const now = new Date();
-  const parts = getISTParts(now);
+  let periods;
+  let rangeStart;
+  let rangeEnd;
 
-  const keys = [];
-  const labels = [];
-
-  for (let i = monthsCount - 1; i >= 0; i--) {
-    let targetYear = parts.year;
-    let targetMonth = parts.month - i;
-    while (targetMonth <= 0) {
-      targetMonth += 12;
-      targetYear -= 1;
+  if (range.from && range.to) {
+    periods = generatePeriods(range.from, range.to, 'month');
+    rangeStart = parseDateInput(range.from);
+    rangeEnd = endOfDayIST(parseDateInput(range.to));
+  } else {
+    if (!Number.isInteger(monthsCount) || monthsCount < 1 || monthsCount > 60) {
+      throw new RangeError('monthsCount must be an integer between 1 and 60');
     }
-    const monthStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
-    const labelStr = `${MONTH_NAMES[targetMonth - 1]} ${targetYear}`;
-    keys.push(monthStr);
-    labels.push(labelStr);
-  }
 
-  const rangeStart = monthRange(keys[0]).start;
-  const rangeEnd = monthRange(keys[keys.length - 1]).end;
+    const parts = getISTParts(new Date());
+    const keys = [];
+    for (let i = monthsCount - 1; i >= 0; i--) {
+      let targetYear = parts.year;
+      let targetMonth = parts.month - i;
+      while (targetMonth <= 0) {
+        targetMonth += 12;
+        targetYear -= 1;
+      }
+      keys.push(`${targetYear}-${String(targetMonth).padStart(2, '0')}`);
+    }
+
+    periods = keys.map((key) => {
+      const [year, month] = key.split('-').map(Number);
+      return {
+        key,
+        label: `${MONTH_NAMES[month - 1]} ${year}`,
+      };
+    });
+    rangeStart = monthRange(keys[0]).start;
+    rangeEnd = monthRange(keys[keys.length - 1]).end;
+  }
 
   const agg = await Transaction.aggregate([
     {
       $match: {
         user: userObjectId,
+        type: { $in: ['income', 'expense'] },
+        amount: VALID_TRANSACTION_AMOUNT_FILTER,
         date: { $gte: rangeStart, $lte: rangeEnd },
       },
     },
@@ -529,7 +576,8 @@ async function getMonthlySavings(userId, monthsCount = 12) {
     }
   });
 
-  return keys.map((monthKey, idx) => {
+  return periods.map((period) => {
+    const monthKey = period.key;
     const income = Number((incomeMap[monthKey] || 0).toFixed(2));
     const expense = Number((expenseMap[monthKey] || 0).toFixed(2));
     const savings = Number((income - expense).toFixed(2));
@@ -542,7 +590,7 @@ async function getMonthlySavings(userId, monthsCount = 12) {
 
     return {
       month: monthKey,
-      label: labels[idx],
+      label: period.label,
       income,
       expense,
       savings,

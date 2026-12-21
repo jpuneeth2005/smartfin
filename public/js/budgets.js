@@ -336,6 +336,7 @@
         setSubmitting(false);
         if (bsModal) bsModal.hide();
         SmartFin.showToast('success', isEdit ? 'Budget updated successfully!' : 'Budget created successfully!');
+        $(document).trigger('budget:saved');
         loadBudgets();
       })
       .fail(function (xhr) {
@@ -373,6 +374,7 @@
       .done(function () {
         if (bsDeleteModal) bsDeleteModal.hide();
         SmartFin.showToast('success', 'Budget deleted successfully');
+        $(document).trigger('budget:saved');
         loadBudgets();
       })
       .fail(function (xhr) {
@@ -447,7 +449,7 @@
     });
 
     // Refresh budgets if transactions change
-    $(document).on('transaction:saved', function () {
+    $(document).off('transaction:saved.budgets').on('transaction:saved.budgets', function () {
       loadBudgets();
     });
   });

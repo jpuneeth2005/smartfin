@@ -1,3 +1,4 @@
+const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { sendError } = require('../utils/apiResponse');
 
@@ -6,41 +7,68 @@ const { sendError } = require('../utils/apiResponse');
 // just '/ping', not '/api/admin/ping').
 const isApiRequest = (req) => req.originalUrl.startsWith('/api');
 
-const ensureAuth = (req, res, next) => {
-  const userId = req.session && req.session.userId;
+const extractToken = (req) => {
+  const authHeader = req.headers && req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  if (req.cookies && req.cookies.token) {
+    return req.cookies.token;
+  }
+  return null;
+};
 
-  if (!userId) {
+const ensureAuth = async (req, res, next) => {
+  const token = extractToken(req);
+
+  if (!token) {
     if (isApiRequest(req)) return sendError(res, 'Unauthorized', 401);
     return res.redirect('/login');
   }
 
-  User.findById(userId)
-    .then((user) => {
-      if (!user) {
-        if (isApiRequest(req)) return sendError(res, 'Unauthorized', 401);
-        return res.redirect('/login');
-      }
+  let decoded;
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    if (isApiRequest(req)) return sendError(res, 'Unauthorized', 401);
+    res.clearCookie('token');
+    return res.redirect('/login');
+  }
 
-      if (!user.isActive) {
-        if (isApiRequest(req)) {
-          req.session.destroy(() => {});
-          return res.status(403).json({ success: false, message: 'Account is inactive' });
-        }
-        req.session.destroy(() => res.redirect('/login?error=inactive'));
-        return;
-      }
+  try {
+    const user = await User.findById(decoded.id).select('-password');
+    if (!user) {
+      if (isApiRequest(req)) return sendError(res, 'Unauthorized', 401);
+      res.clearCookie('token');
+      return res.redirect('/login');
+    }
 
-      req.user = user;
-      return next();
-    })
-    .catch(next);
+    if (!user.isActive) {
+      res.clearCookie('token');
+      if (isApiRequest(req)) {
+        return sendError(res, 'Account is inactive', 403);
+      }
+      return res.redirect('/login?error=inactive');
+    }
+
+    req.user = user;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 };
 
 const ensureGuest = (req, res, next) => {
-  if (req.session && req.session.userId) {
-    return res.redirect('/dashboard');
+  const token = extractToken(req);
+  if (token) {
+    try {
+      jwt.verify(token, process.env.JWT_SECRET);
+      return res.redirect('/dashboard');
+    } catch {
+      // Invalid/expired token — allow guest access
+    }
   }
-  next();
+  return next();
 };
 
 const authorize = (...roles) => {
@@ -51,7 +79,7 @@ const authorize = (...roles) => {
       err.status = 403;
       return next(err);
     }
-    next();
+    return next();
   };
 };
 

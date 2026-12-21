@@ -3,20 +3,19 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-const { csrfProtection, generateToken } = require('../middleware/csrf');
 const { updateUserStatus, getUsers } = require('../controllers/adminController');
-const { ensureAuth } = require('../middleware/auth');
+const { ensureAuth, authorize } = require('../middleware/auth');
 const { safeMetadata } = require('../utils/auditLogger');
 
-function runCsrf(req) {
-  return new Promise((resolve) => csrfProtection(req, {}, resolve));
-}
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-123456';
 
 function createResponse() {
   return {
     statusCode: 200,
     body: null,
+    clearedCookies: {},
     status(code) {
       this.statusCode = code;
       return this;
@@ -25,42 +24,95 @@ function createResponse() {
       this.body = body;
       return this;
     },
+    clearCookie(name, options) {
+      this.clearedCookies[name] = options || {};
+      return this;
+    },
   };
 }
 
-test('CSRF protection rejects missing and incorrect tokens with 403', async () => {
-  const missingError = await runCsrf({
-    method: 'POST',
+test('ensureAuth rejects missing JWT with 401 for /api routes', async () => {
+  const req = {
+    originalUrl: '/api/dashboard',
     headers: {},
-    body: {},
-    session: {},
-  });
-  assert.equal(missingError.status, 403);
-  assert.equal(missingError.message, 'Invalid CSRF token');
+    cookies: {},
+  };
+  const res = createResponse();
 
-  const incorrectError = await runCsrf({
-    method: 'PUT',
-    headers: { 'x-csrf-token': 'wrong' },
-    body: {},
-    session: { csrfToken: 'expected' },
+  await ensureAuth(req, res, (error) => {
+    if (error) throw error;
   });
-  assert.equal(incorrectError.status, 403);
-  assert.equal(incorrectError.message, 'Invalid CSRF token');
+
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.message, 'Unauthorized');
 });
 
-test('CSRF token generated for a page is stored in its session and accepted', async () => {
-  const req = { session: {} };
-  const token = generateToken(req);
-
-  assert.equal(req.session.csrfToken, token);
-  const error = await runCsrf({
-    method: 'POST',
-    headers: { 'x-csrf-token': token },
-    body: {},
-    session: req.session,
+test('ensureAuth accepts Bearer token and attaches req.user', async (t) => {
+  const originalFindById = User.findById;
+  t.after(() => {
+    User.findById = originalFindById;
   });
 
-  assert.equal(error, undefined);
+  const userId = new mongoose.Types.ObjectId();
+  const mockUser = { _id: userId, isActive: true, role: 'user', email: 'u@example.com' };
+  User.findById = () => ({ select: async () => mockUser });
+
+  const token = jwt.sign({ id: userId.toString(), role: 'user' }, process.env.JWT_SECRET);
+  const req = {
+    originalUrl: '/api/auth/me',
+    headers: { authorization: `Bearer ${token}` },
+    cookies: {},
+  };
+  const res = createResponse();
+  let nextCalled = false;
+
+  await ensureAuth(req, res, (error) => {
+    if (error) throw error;
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, true);
+  assert.deepEqual(req.user, mockUser);
+});
+
+test('deactivated users cannot continue through ensureAuth', async (t) => {
+  const originalFindById = User.findById;
+  t.after(() => {
+    User.findById = originalFindById;
+  });
+  User.findById = () => ({ select: async () => ({ isActive: false, role: 'user' }) });
+
+  const userId = new mongoose.Types.ObjectId();
+  const token = jwt.sign({ id: userId.toString(), role: 'user' }, process.env.JWT_SECRET);
+  const req = {
+    originalUrl: '/api/dashboard',
+    headers: {},
+    cookies: { token },
+  };
+  const res = createResponse();
+
+  await ensureAuth(req, res, (error) => {
+    if (error) throw error;
+  });
+
+  assert.ok('token' in res.clearedCookies);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.message, 'Account is inactive');
+});
+
+test('authorize returns 403 for insufficient role on /api routes', () => {
+  const req = {
+    originalUrl: '/api/admin/stats',
+    user: { role: 'user' },
+  };
+  const res = createResponse();
+
+  authorize('admin')(req, res, (error) => {
+    if (error) throw error;
+  });
+
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.message, 'Forbidden');
 });
 
 test('admin cannot deactivate their own account', async () => {
@@ -68,7 +120,7 @@ test('admin cannot deactivate their own account', async () => {
   const req = {
     params: { id: adminId.toString() },
     body: { isActive: false },
-    session: { userId: adminId },
+    user: { _id: adminId },
   };
   const res = createResponse();
 
@@ -90,7 +142,7 @@ test('admin status update returns 404 for an unknown account', async (t) => {
   const req = {
     params: { id: new mongoose.Types.ObjectId().toString() },
     body: { isActive: true },
-    session: { userId: new mongoose.Types.ObjectId() },
+    user: { _id: new mongoose.Types.ObjectId() },
   };
   const res = createResponse();
 
@@ -159,33 +211,4 @@ test('audit metadata removes passwords, tokens, cookies and session ids', () => 
   });
 
   assert.deepEqual(safe, { amount: 125 });
-});
-
-test('deactivated users cannot continue through ensureAuth', async (t) => {
-  const originalFindById = User.findById;
-  t.after(() => {
-    User.findById = originalFindById;
-  });
-  User.findById = async () => ({ isActive: false, role: 'user' });
-
-  let destroyed = false;
-  const req = {
-    originalUrl: '/api/dashboard',
-    session: {
-      userId: new mongoose.Types.ObjectId(),
-      destroy(callback) {
-        destroyed = true;
-        callback();
-      },
-    },
-  };
-  const res = createResponse();
-
-  await ensureAuth(req, res, (error) => {
-    if (error) throw error;
-  });
-
-  assert.equal(destroyed, true);
-  assert.equal(res.statusCode, 403);
-  assert.equal(res.body.message, 'Account is inactive');
 });

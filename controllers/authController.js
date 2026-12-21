@@ -2,9 +2,26 @@ const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
 const User = require('../models/User');
 const { ROLES } = require('../config/constants');
-const bcrypt = require('bcrypt');
-const { generateToken } = require('../middleware/csrf');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const { recordAudit } = require('../utils/auditLogger');
+
+const isProduction = () => process.env.NODE_ENV === 'production';
+
+const getCookieOptions = () => ({
+  httpOnly: true,
+  sameSite: isProduction() && process.env.CLIENT_URL ? 'none' : 'lax',
+  secure: isProduction(),
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+});
+
+const signToken = (user) => {
+  return jwt.sign(
+    { id: user._id, role: user.role },
+    process.env.JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+};
 
 /**
  * POST /api/auth/register
@@ -25,14 +42,9 @@ const register = asyncHandler(async (req, res) => {
     role: ROLES.USER,
   });
 
-  await new Promise((resolve, reject) =>
-    req.session.regenerate((err) => (err ? reject(err) : resolve()))
-  );
-  req.session.userId = user._id;
-  const newCsrfToken = generateToken(req, true);
-  await new Promise((resolve, reject) =>
-    req.session.save((err) => (err ? reject(err) : resolve()))
-  );
+  const token = signToken(user);
+  res.cookie('token', token, getCookieOptions());
+
   recordAudit({
     actor: user._id,
     actorEmail: user.email,
@@ -50,7 +62,7 @@ const register = asyncHandler(async (req, res) => {
         email: user.email,
         role: user.role,
       },
-      csrfToken: newCsrfToken,
+      token,
     },
     'Registration successful',
     201
@@ -79,14 +91,9 @@ const login = asyncHandler(async (req, res) => {
     return sendError(res, 'Account is deactivated', 403);
   }
 
-  await new Promise((resolve, reject) =>
-    req.session.regenerate((err) => (err ? reject(err) : resolve()))
-  );
-  req.session.userId = user._id;
-  const newCsrfToken = generateToken(req, true);
-  await new Promise((resolve, reject) =>
-    req.session.save((err) => (err ? reject(err) : resolve()))
-  );
+  const token = signToken(user);
+  res.cookie('token', token, getCookieOptions());
+
   recordAudit({
     actor: user._id,
     actorEmail: user.email,
@@ -108,7 +115,7 @@ const login = asyncHandler(async (req, res) => {
         email: user.email,
         role: user.role,
       },
-      csrfToken: newCsrfToken,
+      token,
     },
     'Login successful'
   );
@@ -118,18 +125,28 @@ const login = asyncHandler(async (req, res) => {
  * POST /api/auth/logout
  */
 const logout = asyncHandler(async (req, res) => {
-  const actor = req.session && req.session.userId ? req.session.userId : null;
-  const actorEmail = req.user ? req.user.email : null;
-  await new Promise((resolve, reject) =>
-    req.session.destroy((err) => (err ? reject(err) : resolve()))
-  );
+  let actor = req.user ? req.user._id : null;
+  let actorEmail = req.user ? req.user.email : null;
+
+  if (!actor && req.cookies && req.cookies.token) {
+    try {
+      const decoded = jwt.verify(req.cookies.token, process.env.JWT_SECRET);
+      actor = decoded.id || null;
+    } catch {
+      // Ignore expired/invalid token on logout
+    }
+  }
+
+  const { maxAge: _maxAge, ...clearOptions } = getCookieOptions();
+  res.clearCookie('token', clearOptions);
+
   recordAudit({
     actor,
     actorEmail,
     action: 'user.logout',
     targetType: 'session',
   });
-  res.clearCookie('smartfin.sid');
+
   return sendSuccess(res, {}, 'Logged out successfully');
 });
 
