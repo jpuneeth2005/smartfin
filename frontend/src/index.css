@@ -1,0 +1,168 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply min-h-screen bg-slate-50 text-slate-900 antialiased transition-colors duration-300 dark:bg-[#050816] dark:text-slate-100;
+    background-image:
+      radial-gradient(circle at 10% 8%, rgba(14, 165, 233, 0.08), transparent 36%),
+      radial-gradient(circle at 90% 14%, rgba(99, 102, 241, 0.08), transparent 38%);
+    background-attachment: fixed;
+  }
+
+  .dark body {
+    background-color: #050816;
+    background-image:
+      radial-gradient(circle at 12% 10%, rgba(14, 165, 233, 0.16), transparent 38%),
+      radial-gradient(circle at 86% 14%, rgba(99, 102, 241, 0.16), transparent 40%),
+      radial-gradient(circle at 52% 88%, rgba(20, 184, 166, 0.1), transparent 44%);
+    background-attachment: fixed;
+  }
+
+  input,
+  select,
+  textarea {
+    @apply transition-colors duration-200;
+  }
+
+  .dark select option {
+    background-color: #0b132b;
+    color: #f1f5f9;
+  }
+
+  .dark input[type='date']::-webkit-calendar-picker-indicator,
+  .dark input[type='month']::-webkit-calendar-picker-indicator {
+    filter: invert(0.85) sepia(0.2) saturate(2) hue-rotate(165deg);
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Chamfered HUD Button Base */
+  .hud-btn {
+    clip-path: polygon(10px 0%, 100% 0%, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0% 100%, 0% 10px);
+    @apply relative inline-flex items-center justify-center gap-2 overflow-hidden px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-cyan-400/50 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .hud-btn-sm {
+    clip-path: polygon(7px 0%, 100% 0%, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0% 100%, 0% 7px);
+    @apply relative inline-flex items-center justify-center gap-1.5 overflow-hidden px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-cyan-400/50 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .hud-btn::after,
+  .hud-btn-sm::after,
+  .btn-sweep::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-130%) skewX(-22deg);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+    transition: transform 0.55s ease;
+    pointer-events: none;
+  }
+
+  .hud-btn:hover::after,
+  .hud-btn-sm:hover::after,
+  .btn-sweep:hover::after {
+    transform: translateX(130%) skewX(-22deg);
+  }
+
+  /* HUD Button Variants */
+  .hud-btn-primary {
+    @apply border border-cyan-300/60 bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white shadow-[0_0_22px_rgba(14,165,233,0.35)] hover:shadow-[0_0_30px_rgba(14,165,233,0.55)];
+  }
+
+  .hud-btn-secondary {
+    @apply border border-slate-300 bg-white/90 text-slate-800 shadow-sm backdrop-blur-md hover:border-cyan-500/70 hover:text-cyan-700 dark:border-cyan-400/35 dark:bg-[#0b132b]/90 dark:text-cyan-200 dark:shadow-[0_0_18px_rgba(14,165,233,0.14)] dark:hover:border-cyan-300/75 dark:hover:bg-[#101c3d] dark:hover:text-white;
+  }
+
+  .hud-btn-danger {
+    @apply border border-rose-400/60 bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-[0_0_20px_rgba(244,63,94,0.3)] hover:shadow-[0_0_28px_rgba(244,63,94,0.55)];
+  }
+
+  .hud-btn-amber {
+    @apply border border-amber-300/60 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.3)] hover:shadow-[0_0_28px_rgba(245,158,11,0.55)];
+  }
+
+  /* Chamfered Card, Chip, and Ribbon */
+  .hud-card {
+    clip-path: polygon(14px 0%, 100% 0%, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0% 100%, 0% 14px);
+    @apply relative border border-slate-200/90 bg-white/90 shadow-sm backdrop-blur-xl transition-all duration-200 hover:border-cyan-400/50 dark:border-cyan-400/25 dark:bg-[#0b132b]/85 dark:shadow-[0_0_30px_rgba(14,165,233,0.12)] dark:hover:border-cyan-400/50 dark:hover:shadow-[0_0_34px_rgba(14,165,233,0.2)];
+  }
+
+  .hud-chip {
+    clip-path: polygon(6px 0%, 100% 0%, calc(100% - 6px) 100%, 0% 100%);
+    @apply inline-flex items-center gap-1.5 border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition-all duration-200;
+  }
+
+  .hud-ribbon {
+    clip-path: polygon(0% 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%);
+    @apply inline-flex items-center gap-1 px-3 py-1 text-[10px] font-extrabold uppercase tracking-widest shadow-md;
+  }
+
+  /* Legacy-compatible aliases mapped to HUD look */
+  .btn {
+    @apply hud-btn;
+  }
+
+  .btn-primary {
+    @apply hud-btn hud-btn-primary;
+  }
+
+  .btn-gold {
+    @apply hud-btn hud-btn-amber;
+  }
+
+  .btn-outline {
+    @apply hud-btn hud-btn-secondary;
+  }
+
+  .btn-danger {
+    @apply hud-btn hud-btn-danger;
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-slate-300 bg-white/95 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 dark:border-cyan-400/25 dark:bg-[#070d1f]/90 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-cyan-400 dark:focus:ring-cyan-400/25;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-cyan-200/75;
+  }
+
+  .card {
+    @apply rounded-2xl border border-slate-200/90 bg-white/90 shadow-sm backdrop-blur-xl transition-all duration-200 hover:border-cyan-400/45 hover:shadow-md dark:border-cyan-400/25 dark:bg-[#0b132b]/85 dark:shadow-[0_0_30px_rgba(14,165,233,0.12)] dark:hover:border-cyan-400/50 dark:hover:shadow-[0_0_34px_rgba(14,165,233,0.2)];
+  }
+
+  .glass-card {
+    @apply rounded-2xl border border-slate-200/90 bg-white/90 shadow-lg backdrop-blur-xl dark:border-cyan-400/30 dark:bg-[#0b132b]/90 dark:shadow-[0_0_36px_rgba(14,165,233,0.16)];
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold;
+  }
+
+  .chip-gold {
+    @apply hud-chip border-amber-400/45 bg-amber-400/15 text-amber-700 dark:text-amber-300;
+  }
+
+  .chip-cyan {
+    @apply hud-chip border-cyan-400/45 bg-cyan-400/15 text-cyan-700 dark:text-cyan-300;
+  }
+
+  .th {
+    @apply px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-cyan-300/85;
+  }
+
+  .td {
+    @apply px-4 py-3 text-sm text-slate-700 dark:text-slate-200;
+  }
+}
